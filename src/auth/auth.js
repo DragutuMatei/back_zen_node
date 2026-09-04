@@ -906,6 +906,12 @@ async function check(req) {
     const user_ref = collection(db, "users");
     const q = query(user_ref, where("email", "==", email));
     var querySnapshot = await getDocs(q);
+
+    // Tokenul e valid chiar daca nu exista (inca) document in 'users'.
+    if (querySnapshot.empty) {
+      return [decodedToken, userId, {}];
+    }
+
     return [
       decodedToken,
       userId,
@@ -917,25 +923,26 @@ async function check(req) {
   }
 }
 const checkLogged = async (req, res) => {
-  // const user = auth.currentUser;
-  // let ok = false;
-  // if (user) ok = true;
-  // res.status(200).json({ user });
-  try {
-    const [decodedToken, userId, data] = await check(req);
-    // console.log({
-    //   userId: userId,
-    //   decodedToken: decodedToken["email"],
-    //   data: { ...data },
-    // });
-    res.status(200).send({
-      userId: userId,
-      decodedToken: decodedToken["email"],
-      data: { ...data },
-    });
-  } catch (error) {
-    res.status(200).send({});
+  // check() intoarce false cand lipseste header-ul Authorization sau cand
+  // tokenul e expirat/invalid. Inainte raspundeam 200 cu {} in ambele cazuri,
+  // asa ca aplicatia nu putea deosebi "token expirat" de "succes" si nu isi
+  // reimprospata niciodata tokenul. Acum raspundem 401, iar clientul cere un
+  // ID token proaspat de la Firebase si reincearca.
+  const result = await check(req);
+
+  if (!result) {
+    return res
+      .status(401)
+      .json({ ok: false, error: "Token lipsa, expirat sau invalid" });
   }
+
+  const [decodedToken, userId, data] = result;
+
+  return res.status(200).send({
+    userId: userId,
+    decodedToken: decodedToken["email"],
+    data: { ...data },
+  });
 };
 
 const logout = async (req, res) => {

@@ -18,9 +18,15 @@ import config from "../auth/config.js";
 const oauthClient = new OAuth2Client();
 
 /** Contul de serviciu cu care Pub/Sub semneaza livrarile. */
-const PUSH_SERVICE_ACCOUNT = process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT || null;
+const PUSH_SERVICE_ACCOUNT =
+  process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT ||
+  process.env.GOOGLE_CLIENT_EMAIL;
 /** Audienta asteptata in tokenul OIDC (se configureaza la crearea abonamentului push). */
-const PUSH_AUDIENCE = process.env.GOOGLE_PUBSUB_AUDIENCE || null;
+const PUSH_AUDIENCE =
+  process.env.GOOGLE_PUBSUB_AUDIENCE ||
+  "https://lobster-app-liens.ondigitalocean.app/webhooks/google";
+/** GOOGLE_PACKAGE_NAME din mediu contine un pachet inexistent; acesta e cel publicat. */
+const PACKAGE_NAME = "com.brommko.android.zenapp";
 
 /**
  * Verifica faptul ca cererea vine chiar de la Pub/Sub-ul nostru.
@@ -96,7 +102,7 @@ const ENTITLED_STATES = new Set([
  */
 export async function fetchSubscriptionState(purchaseToken) {
   const res = await androidPublisher().purchases.subscriptionsv2.get({
-    packageName: config.google.packageName,
+    packageName: PACKAGE_NAME,
     token: purchaseToken,
   });
 
@@ -132,7 +138,7 @@ export async function fetchSubscriptionState(purchaseToken) {
 export async function acknowledge(subscriptionId, purchaseToken) {
   try {
     await androidPublisher().purchases.subscriptions.acknowledge({
-      packageName: config.google.packageName,
+      packageName: PACKAGE_NAME,
       subscriptionId,
       token: purchaseToken,
       requestBody: {},

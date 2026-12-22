@@ -37,29 +37,14 @@ Apple si Google. Fiecare isi dovedeste singur originea:
 Notificarile sunt deduplicate dupa identificatorul lor, iar cele mai vechi decat
 starea curenta sunt ignorate (pot sosi in alta ordine).
 
-## Ce trebuie configurat in console
+## Configurarea din console
 
-### Apple — App Store Connect
-App Store Connect > aplicatia > App Information > App Store Server Notifications:
-- Production Server URL: `https://<domeniu>/webhooks/apple`
-- Sandbox Server URL: acelasi
-- Version: **V2**
-
-### Google — Play Console + Google Cloud
-1. In Google Cloud (proiectul `django-2546a`): creeaza un topic Pub/Sub, de ex.
-   `play-rtdn`.
-2. Da-i contului `google-play-developer-notifications@system.gserviceaccount.com`
-   rolul **Pub/Sub Publisher** pe acel topic.
-3. In Play Console > Monetize > Monetization setup > Real-time developer
-   notifications: pune numele complet al topicului si trimite un mesaj de test.
-4. Creeaza un abonament **push** pe topic catre `https://<domeniu>/webhooks/google`,
-   cu autentificare OIDC si un cont de serviciu dedicat.
-5. Pune in `.env`:
-   - `GOOGLE_PUBSUB_SERVICE_ACCOUNT` = emailul contului de serviciu de la pasul 4
-   - `GOOGLE_PUBSUB_AUDIENCE` = audienta setata la acelasi pas
-
-Pana cand aceste doua variabile sunt completate, `/webhooks/google` respinge
-orice cerere — comportamentul sigur.
+- **Apple** (App Information > App Store Server Notifications): ambele URL-uri
+  duc la `/webhooks/apple`, versiunea 2.
+- **Google Cloud** (`django-2546a`): topicul `play-rtdn` si abonamentul push
+  `play-rtdn-push`, cu token OIDC semnat de contul din `GOOGLE_CLIENT_EMAIL`.
+- **Play Console**: acelasi cont de serviciu are acces la comenzile aplicatiei,
+  iar Monetization setup trimite notificarile catre `play-rtdn`.
 
 ## Comutatorul final
 

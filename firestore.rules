@@ -1,0 +1,89 @@
+rules_version = '2';
+
+// Reguli de securitate Firestore pentru proiectul django-2546a.
+//
+// Starea de dinainte era `allow read, write: if true`, adica intreaga baza de
+// date — emailurile tuturor utilizatorilor, abonamentele, codurile promotionale
+// — era citibila SI modificabila de oricine cunoaste id-ul proiectului, fara
+// nicio autentificare.
+//
+// Principii aici:
+//   - serverul (claim `backend: true`) are acces complet; el face deja toate
+//     validarile si e singurul care scrie continutul;
+//   - aplicatia poate citi si modifica DOAR propriul document de utilizator;
+//   - campurile care decid accesul platit (`abonament`, `manual_grant`,
+//     `entitlement`) nu pot fi atinse de aplicatie, niciodata: ele vin exclusiv
+//     de la magazin, prin server;
+//   - orice altceva e refuzat implicit.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isBackend() {
+      return request.auth != null && request.auth.token.backend == true;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function ownsDoc() {
+      return isSignedIn()
+        && resource.data.email is string
+        && resource.data.email == request.auth.token.email;
+    }
+
+    // Campuri pe care numai serverul are voie sa le scrie.
+    function protectedFields() {
+      return [
+        'abonament',
+        'manual_grant',
+        'manual_grant_until',
+        'manual_grant_reason',
+        'manual_grant_at',
+        'entitlement',
+        'email'
+      ];
+    }
+
+    function touchesProtected() {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys()
+        .hasAny(protectedFields());
+    }
+
+    match /users/{userId} {
+      allow read: if isBackend() || ownsDoc();
+
+      // Cont nou: doar pe propriul email, si fara sa isi acorde abonament.
+      allow create: if isBackend()
+        || (isSignedIn()
+            && request.resource.data.email == request.auth.token.email
+            && !request.resource.data.keys().hasAny(
+                 ['manual_grant', 'manual_grant_until', 'entitlement'])
+            && (!('abonament' in request.resource.data)
+                || request.resource.data.abonament == ''));
+
+      allow update: if isBackend() || (ownsDoc() && !touchesProtected());
+
+      allow delete: if isBackend();
+    }
+
+    // Continutul aplicatiei: livrat exclusiv prin backend.
+    match /categorie_meditati/{doc=**} { allow read, write: if isBackend(); }
+    match /categorie_listen/{doc=**}   { allow read, write: if isBackend(); }
+    match /mesaje/{doc=**}             { allow read, write: if isBackend(); }
+
+    // Coduri promotionale: erau public citibile. Doar serverul.
+    match /store_promo_codes/{doc=**}  { allow read, write: if isBackend(); }
+
+    // Evidenta abonamentelor: scrisa doar prin Admin SDK, care ocoleste
+    // regulile. Nimeni altcineva nu are ce cauta aici.
+    match /purchase_links/{doc=**}     { allow read, write: if false; }
+    match /store_events/{doc=**}       { allow read, write: if false; }
+
+    match /{document=**} {
+      allow read, write: if isBackend();
+    }
+  }
+}

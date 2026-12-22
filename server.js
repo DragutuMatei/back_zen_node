@@ -88,6 +88,20 @@ import {
   deleteSingleStoreCode
 } from "./src/promo_codes/store_codes.js";
 
+// --- Validare abonamente pe server ---
+import {
+  appleWebhook,
+  googleWebhook,
+  linkSubscription,
+  subscriptionStatus,
+} from "./src/subscriptions/routes.js";
+import { updateUserStatsSecure } from "./src/subscriptions/user_stats.js";
+import { requireUserDoc } from "./src/middleware/require_auth.js";
+import {
+  signInBackend,
+  keepBackendSignedIn,
+} from "./src/subscriptions/backend_identity.js";
+
 const app = express();
 
 // const bodyParser = require("body-parser");
@@ -121,7 +135,7 @@ app.use(function (req, res, next) {
   // Request headers you wish to allow
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "X-Requested-With,content-type"
+    "X-Requested-With,content-type,Authorization"
   );
 
   // Set to true if you need the website to include cookies in the requests sent
@@ -183,9 +197,20 @@ app.get("/getHome", getHome);
 app.post("/login", login);
 app.post("/register", register);
 app.post("/logout", logout);
-app.post("/updateUserStats", updateUserStats);
+// Ruta veche accepta orice cerere, de la oricine. Acum e autentificata si
+// scrie exclusiv pe contul din token. `updateUserStats` ramane exportat din
+// auth.js, dar nu mai e montat nicaieri.
+app.post("/updateUserStats", requireUserDoc, updateUserStatsSecure);
 app.get("/user", checkLogged);
 app.post("/refreshToken", refreshToken);
+
+// --- Abonamente: sursa de adevar e magazinul, nu dispozitivul ---
+// Webhook-urile nu folosesc tokenul utilizatorului: isi verifica singure
+// originea (semnatura Apple, respectiv token OIDC de la Pub/Sub).
+app.post("/webhooks/apple", appleWebhook);
+app.post("/webhooks/google", googleWebhook);
+app.post("/subscription/link", requireUserDoc, linkSubscription);
+app.get("/subscription/status", requireUserDoc, subscriptionStatus);
 
 app.get("/getinfos/:id", getinfos);
 
@@ -258,5 +283,12 @@ app.get("/getUserByEmail/:email", async (req, res) => {
   console.log(req.params.email);
 });
 
+
+// Serverul isi ia o identitate proprie in Firestore, ca regulile de securitate
+// sa poata deosebi backend-ul de aplicatie. Daca esueaza, pornirea continua:
+// comportamentul ramane exact cel de pana acum.
+signInBackend()
+  .then(() => keepBackendSignedIn())
+  .catch((e) => console.error("[backend-identity]", e?.message || e));
 
 app.listen(PORT, () => console.log(`App listening at port ${PORT}`));

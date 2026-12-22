@@ -25,12 +25,7 @@ import {
   login,
   logout,
   register,
-  updateUserStats,
   refreshToken,
-  verifyApple,
-  inside_user_stats,
-  getUserByEmail,
-  validateGooglePurchase,
 } from "./src/auth/auth.js";
 import {
   addListenCat,
@@ -70,7 +65,6 @@ import bodyParser from "body-parser";
 
 import { getHome } from "./src/utils/home.js";
 import { getinfos } from "./src/utils/infos.js";
-import { content } from "googleapis/build/src/apis/content/index.js";
 import {
   addPromoCode,
   getAllPromoCodes,
@@ -96,29 +90,32 @@ import {
   subscriptionStatus,
 } from "./src/subscriptions/routes.js";
 import { updateUserStatsSecure } from "./src/subscriptions/user_stats.js";
-import { requireUserDoc } from "./src/middleware/require_auth.js";
+import { requireUserDoc, requireAdmin } from "./src/middleware/require_auth.js";
 import {
   signInBackend,
+  backendReady,
   keepBackendSignedIn,
 } from "./src/subscriptions/backend_identity.js";
+
+import { rateLimit } from "./src/middleware/rate_limit.js";
 
 const app = express();
 
 // const bodyParser = require("body-parser");
 
 app.use(fileUpload());
-app.use(bodyParser.json({ limit: "1500mb" }));
+app.use(bodyParser.json({ limit: "25mb" }));
 app.use(
   bodyParser.urlencoded({
-    limit: "1500mb",
+    limit: "25mb",
     extended: true,
     parameterLimit: 500000,
   })
 );
-app.use(bodyParser.text({ limit: "1500mb" }));
+app.use(bodyParser.text({ limit: "25mb" }));
 
-// app.use(express.json({ limit: "1500mb" }));
-// app.use(express.urlencoded({ limit: "1500mb" }));
+// app.use(express.json({ limit: "25mb" }));
+// app.use(express.urlencoded({ limit: "25mb" }));
 
 app.use(express.json());
 
@@ -148,48 +145,48 @@ app.use(function (req, res, next) {
 
 const PORT = process.env.PORT || 3001;
 
-app.post("/addMedCat", addMedCat);
+app.post("/addMedCat", requireAdmin, addMedCat);
 app.get("/getAllMedCats", getAllMedCats);
 app.get("/getMedCatById/:id", getMedCatById);
-app.post("/deleteMedCatById", deleteMedCatById);
+app.post("/deleteMedCatById", requireAdmin, deleteMedCatById);
 app.get("/getOthers/:id_cat/:tag", getOthers);
 app.get("/getOthers2/:id", getOthers2);
 
-app.post("/addMedToCat", addMedToCat);
-app.post("/deleteMedFromCat", deleteMedFromCat);
+app.post("/addMedToCat", requireAdmin, addMedToCat);
+app.post("/deleteMedFromCat", requireAdmin, deleteMedFromCat);
 app.get("/getMedFromCatById/:uid/:id", getMedFromCatById);
 
-app.post("/addMessage", addMessage);
+app.post("/addMessage", requireAdmin, addMessage);
 app.get("/getAllMessages", getAllMessages);
 app.get("/getMessageById/:id", getMessageById);
-app.post("/deleteMessage", deleteMessage);
+app.post("/deleteMessage", requireAdmin, deleteMessage);
 
-app.post("/addListenCat", addListenCat);
+app.post("/addListenCat", requireAdmin, addListenCat);
 app.get("/getAllListenCats", getAllListenCats);
 app.get("/getListenCatById/:id", getListenCatById);
-app.post("/deleteListenCatById", deleteListenCatById);
+app.post("/deleteListenCatById", requireAdmin, deleteListenCatById);
 app.get("/getbyid/:id", getbyid);
 
-app.post("/addListenToCat", addListenToCat);
-app.post("/deleteListenFromCat", deleteListenFromCat);
+app.post("/addListenToCat", requireAdmin, addListenToCat);
+app.post("/deleteListenFromCat", requireAdmin, deleteListenFromCat);
 app.get("/getListenFromCatById/:uid/:id", getListenFromCatById);
 
-app.post("/addpodcastCat", addpodcastCat);
+app.post("/addpodcastCat", requireAdmin, addpodcastCat);
 app.get("/getAllpodcastCats", getAllpodcastCats);
 app.get("/getpodcastCatById/:id", getpodcastCatById);
-app.post("/deletepodcastCatById", deletepodcastCatById);
+app.post("/deletepodcastCatById", requireAdmin, deletepodcastCatById);
 
-app.post("/addpodcastToCat", addpodcastToCat);
-app.post("/deletepodcastFromCat", deletepodcastFromCat);
+app.post("/addpodcastToCat", requireAdmin, addpodcastToCat);
+app.post("/deletepodcastFromCat", requireAdmin, deletepodcastFromCat);
 app.get("/getpodcastFromCatById/:uid/:id", getpodcastFromCatById);
 
-app.post("/addyogaCat", addyogaCat);
+app.post("/addyogaCat", requireAdmin, addyogaCat);
 app.get("/getAllyogaCats", getAllyogaCats);
 app.get("/getyogaCatById/:id", getyogaCatById);
-app.post("/deleteyogaCatById", deleteyogaCatById);
+app.post("/deleteyogaCatById", requireAdmin, deleteyogaCatById);
 
-app.post("/addyogaToCat", addyogaToCat);
-app.post("/deleteyogaFromCat", deleteyogaFromCat);
+app.post("/addyogaToCat", requireAdmin, addyogaToCat);
+app.post("/deleteyogaFromCat", requireAdmin, deleteyogaFromCat);
 app.get("/getyogaFromCatById/:uid/:id", getyogaFromCatById);
 
 app.get("/getHome", getHome);
@@ -198,8 +195,7 @@ app.post("/login", login);
 app.post("/register", register);
 app.post("/logout", logout);
 // Ruta veche accepta orice cerere, de la oricine. Acum e autentificata si
-// scrie exclusiv pe contul din token. `updateUserStats` ramane exportat din
-// auth.js, dar nu mai e montat nicaieri.
+// scrie exclusiv pe contul din token.
 app.post("/updateUserStats", requireUserDoc, updateUserStatsSecure);
 app.get("/user", checkLogged);
 app.post("/refreshToken", refreshToken);
@@ -214,81 +210,38 @@ app.get("/subscription/status", requireUserDoc, subscriptionStatus);
 
 app.get("/getinfos/:id", getinfos);
 
-app.post("/addPromoCode", addPromoCode);
-app.get("/getAllPromoCodes", getAllPromoCodes);
-app.post("/updatePromoCode", updatePromoCode);
-app.post("/deletePromoCode", deletePromoCode);
-app.post("/verifyPromoCode", verifyPromoCode);
+app.post("/addPromoCode", requireAdmin, addPromoCode);
+app.get("/getAllPromoCodes", requireAdmin, getAllPromoCodes);
+app.post("/updatePromoCode", requireAdmin, updatePromoCode);
+app.post("/deletePromoCode", requireAdmin, deletePromoCode);
+// Fiecare cod de magazin valid e consumat la verificare: limitam ghicitul.
+app.post("/verifyPromoCode", rateLimit({ max: 30, windowMs: 600000 }), verifyPromoCode);
 app.post("/trackPromoCodeActivation", trackPromoCodeActivation);
 
-app.post("/addStoreCodes", addStoreCodes);
-app.get("/getStoreCodesStats", getStoreCodesStats);
-app.post("/deleteStoreCodes", deleteStoreCodes);
-app.post("/updateStoreCodes", updateStoreCodes);
-app.post("/getRawStoreCodes", getRawStoreCodes);
-app.post("/deleteSingleStoreCode", deleteSingleStoreCode);
+app.post("/addStoreCodes", requireAdmin, addStoreCodes);
+app.get("/getStoreCodesStats", requireAdmin, getStoreCodesStats);
+app.post("/deleteStoreCodes", requireAdmin, deleteStoreCodes);
+app.post("/updateStoreCodes", requireAdmin, updateStoreCodes);
+app.post("/getRawStoreCodes", requireAdmin, getRawStoreCodes);
+app.post("/deleteSingleStoreCode", requireAdmin, deleteSingleStoreCode);
 
-app.post("/api/verifica-abonament", async (req, res) => {
-  const { platform, email } = req.body;
-
-  try {
-    let result;
-
-    if (platform === "ios") {
-      const { receiptData } = req.body;
-      if (!receiptData) throw new Error("Lipsește receiptData pentru iOS");
-      result = await verifyApple(receiptData);
-    } else if (platform === "android") {
-      const { purchaseToken, subscriptionId, packageName } = req.body;
-      if (!purchaseToken || !subscriptionId || !packageName) {
-        throw new Error("Lipsesc datele necesare pentru Android");
-      }
-      result = await validateGooglePurchase(
-        packageName,
-        subscriptionId,
-        purchaseToken
-      );
-    } else {
-      return res.status(400).json({ error: "Platformă necunoscută" });
-    }
-
-    console.log("result:", result);
-
-    if (result.active) {
-      let user = await getUserByEmail(email);
-      let rasp = await inside_user_stats("abonament", email, user.id);
-      if (rasp.ok) {
-        res.json({
-          ok: true,
-          email,
-          ...result,
-        });
-      } else {
-        res.json({
-          ok: false,
-          error: "nu e ok rasp de la inside",
-        });
-      }
-    } else {
-      res.status(200).json({ ok: false, error: "nu e activ" });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+// Fara detalii interne: spune doar daca serverul poate citi baza de date.
+app.get("/healthz", (req, res) => {
+  const ready = backendReady();
+  res.status(ready ? 200 : 503).json({ ok: ready });
 });
 
-app.get("/getUserByEmail/:email", async (req, res) => {
-  let rasp = await getUserByEmail(req.params.email);
-  console.log(rasp);
-  console.log(req.params.email);
-});
+// O eroare neprinsa intr-o ruta nu trebuie sa opreasca serverul pentru toti.
+process.on("unhandledRejection", (err) =>
+  console.error("[server] eroare neprinsa:", err?.message || err)
+);
 
-
-// Serverul isi ia o identitate proprie in Firestore, ca regulile de securitate
-// sa poata deosebi backend-ul de aplicatie. Daca esueaza, pornirea continua:
-// comportamentul ramane exact cel de pana acum.
-signInBackend()
-  .then(() => keepBackendSignedIn())
-  .catch((e) => console.error("[backend-identity]", e?.message || e));
+// Intai identitatea in Firestore, apoi primim cereri. Asteptam cel mult 15s:
+// daca Firebase intarzie, pornim oricum si reincercam in fundal.
+await Promise.race([
+  signInBackend(),
+  new Promise((resolve) => setTimeout(resolve, 15000)),
+]);
+keepBackendSignedIn();
 
 app.listen(PORT, () => console.log(`App listening at port ${PORT}`));

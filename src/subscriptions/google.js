@@ -101,7 +101,10 @@ export async function fetchSubscriptionState(purchaseToken) {
   });
 
   const d = res.data || {};
-  const line = (d.lineItems && d.lineItems[0]) || {};
+  const line =
+    [...(d.lineItems || [])].sort(
+      (a, b) => Date.parse(b.expiryTime || 0) - Date.parse(a.expiryTime || 0)
+    )[0] || {};
   const expiryMs = line.expiryTime ? Date.parse(line.expiryTime) : null;
 
   const stateSaysEntitled = ENTITLED_STATES.has(d.subscriptionState);
@@ -118,6 +121,8 @@ export async function fetchSubscriptionState(purchaseToken) {
       : false,
     obfuscatedAccountId:
       d.externalAccountIdentifiers?.obfuscatedExternalAccountId || null,
+    // La schimbarea abonamentului Google emite un token nou, legat de cel vechi.
+    linkedPurchaseToken: d.linkedPurchaseToken || null,
     acknowledged: d.acknowledgementState || null,
     environment: d.testPurchase ? "Sandbox" : "Production",
   };

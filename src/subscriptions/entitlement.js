@@ -44,23 +44,69 @@ export async function linkPurchase({
   const db = adminDb();
   const key = purchaseKey(platform, rawId);
   const ref = db.collection(PURCHASE_LINKS).doc(key);
-  const now = admin.firestore.FieldValue.serverTimestamp();
 
-  await ref.set(
-    {
-      platform,
-      userDocId,
-      productId,
-      // Nu stocam tokenul brut de la Google: e o credentiala. Pastram doar
-      // amprenta, suficienta ca sa regasim legatura.
-      fingerprint: key,
-      updatedAt: now,
-      createdAt: now,
-    },
-    { merge: true }
-  );
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const previousUser = snap.exists ? snap.data().userDocId : null;
+
+    // O cumparare deblocheaza un singur cont. Daca e raportata de pe altul, se
+    // muta acolo; altfel acelasi bon ar da premium oricator conturi.
+    if (previousUser && previousUser !== userDocId) {
+      const oldRef = db.collection(USERS).doc(previousUser);
+      const old = await tx.get(oldRef);
+      if (old.exists && old.data().entitlement?.originalKey === key) {
+        tx.update(oldRef, {
+          entitlement: admin.firestore.FieldValue.delete(),
+          abonament: manualGrantActive(old.data()) ? ACTIVE_VALUE : INACTIVE_VALUE,
+        });
+      }
+    }
+
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.set(
+      ref,
+      {
+        platform,
+        userDocId,
+        productId,
+        // Necesar ca sa putem intreba din nou Google la reinnoire. Colectia e
+        // accesibila doar serverului.
+        ...(platform === "android" ? { purchaseToken: rawId } : {}),
+        updatedAt: now,
+        ...(snap.exists ? {} : { createdAt: now }),
+      },
+      { merge: true }
+    );
+  });
 
   return key;
+}
+
+/** Acordare manuala inca valabila (cu sau fara data de sfarsit). */
+export function manualGrantActive(data) {
+  if (data?.manual_grant !== true) return false;
+  if (!data.manual_grant_until) return true;
+  const until = Date.parse(data.manual_grant_until);
+  return Number.isNaN(until) || until > Date.now();
+}
+
+/** Abonament confirmat de magazin si inca in perioada platita. */
+export function storeEntitlementActive(data) {
+  const e = data?.entitlement;
+  return Boolean(e?.active && e.expiresAtMs && e.expiresAtMs > Date.now());
+}
+
+/** Exista un cont cu acest id? (id-ul trimis magazinului la cumparare) */
+export async function userExists(userDocId) {
+  if (!userDocId || String(userDocId).includes("/")) return false;
+  return (await adminDb().collection(USERS).doc(String(userDocId)).get()).exists;
+}
+
+/** Tokenul Google al unei cumparari legate, pentru reverificare. */
+export async function purchaseTokenFor(key) {
+  if (!key) return null;
+  const snap = await adminDb().collection(PURCHASE_LINKS).doc(key).get();
+  return snap.exists ? snap.data().purchaseToken || null : null;
 }
 
 /** Gaseste utilizatorul caruia ii apartine o tranzactie. */
@@ -106,6 +152,12 @@ export async function claimEvent(eventId, payloadSummary) {
   }
 }
 
+/** Elibereaza un eveniment a carui procesare a esuat, ca reincercarea sa conteze. */
+export async function releaseEvent(eventId) {
+  if (!eventId) return;
+  await adminDb().collection(STORE_EVENTS).doc(String(eventId)).delete();
+}
+
 /**
  * Scrie starea abonamentului pentru un utilizator.
  *
@@ -147,10 +199,28 @@ export async function applyEntitlement({
     // Notificare invechita: o ignoram.
     if (
       eventTimeMs &&
+      previous.originalKey === originalKey &&
       previous.eventTimeMs &&
       Number(previous.eventTimeMs) > Number(eventTimeMs)
     ) {
       return { applied: false, skipped: "notificare mai veche decat starea curenta" };
+    }
+
+    const samePurchase = !originalKey || previous.originalKey === originalKey;
+
+    // Doua cumparari pe acelasi cont: expirarea uneia nu o anuleaza pe cealalta.
+    if (!active && !samePurchase && storeEntitlementActive(data)) {
+      return { applied: false, skipped: "alta cumparare e inca activa" };
+    }
+
+    // Telefonul poate raporta o tranzactie mai veche a aceluiasi abonament.
+    if (
+      source === "app_link_ios" &&
+      samePurchase &&
+      previous.expiresAtMs &&
+      Number(expiresAtMs || 0) < Number(previous.expiresAtMs)
+    ) {
+      return { applied: false, skipped: "tranzactie mai veche" };
     }
 
     const entitlement = {
@@ -169,7 +239,7 @@ export async function applyEntitlement({
 
     const update = { entitlement };
 
-    const hasManualGrant = data.manual_grant === true;
+    const hasManualGrant = manualGrantActive(data);
     if (active) {
       update.abonament = ACTIVE_VALUE;
     } else if (hasManualGrant) {

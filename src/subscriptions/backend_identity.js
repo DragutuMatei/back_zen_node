@@ -58,12 +58,18 @@ export async function signInBackend() {
   return signingIn;
 }
 
-/** Reconecteaza automat daca sesiunea se pierde. */
+/** True cand serverul are acces la Firestore cu identitatea lui. */
+export function backendReady() {
+  return auth.currentUser?.uid === BACKEND_UID;
+}
+
+/** Reincearca pana reuseste: fara identitate, regulile Firestore ne-ar refuza. */
 export function keepBackendSignedIn() {
+  const ensure = async () => {
+    if (!backendReady()) await signInBackend();
+  };
   onAuthStateChanged(auth, (user) => {
-    if (!user) {
-      console.warn("[backend-identity] sesiune pierduta, reautentific...");
-      signInBackend();
-    }
+    if (!user) ensure();
   });
+  setInterval(ensure, 15000).unref();
 }

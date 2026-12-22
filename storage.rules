@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Inainte, oricine putea sterge sau inlocui orice fisier audio.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow get: if true;
+      allow list, write: if request.auth != null && request.auth.token.backend == true;
+    }
+  }
+}

@@ -10,7 +10,7 @@ rules_version = '2';
 // Principii aici:
 //   - serverul (claim `backend: true`) are acces complet; el face deja toate
 //     validarile si e singurul care scrie continutul;
-//   - aplicatia poate citi si modifica DOAR propriul document de utilizator;
+//   - aplicatia poate citi DOAR propriul document si isi poate crea contul;
 //   - campurile care decid accesul platit (`abonament`, `manual_grant`,
 //     `entitlement`) nu pot fi atinse de aplicatie, niciodata: ele vin exclusiv
 //     de la magazin, prin server;
@@ -33,40 +33,22 @@ service cloud.firestore {
         && resource.data.email == request.auth.token.email;
     }
 
-    // Campuri pe care numai serverul are voie sa le scrie.
-    function protectedFields() {
-      return [
-        'abonament',
-        'manual_grant',
-        'manual_grant_until',
-        'manual_grant_reason',
-        'manual_grant_at',
-        'entitlement',
-        'email'
-      ];
-    }
-
-    function touchesProtected() {
-      return request.resource.data.diff(resource.data)
-        .affectedKeys()
-        .hasAny(protectedFields());
-    }
-
     match /users/{userId} {
       allow read: if isBackend() || ownsDoc();
 
-      // Cont nou: doar pe propriul email, si fara sa isi acorde abonament.
+      // Cont nou: doar pe propriul uid si email, fara abonament.
       allow create: if isBackend()
         || (isSignedIn()
+            && userId == request.auth.uid
             && request.resource.data.email == request.auth.token.email
-            && !request.resource.data.keys().hasAny(
-                 ['manual_grant', 'manual_grant_until', 'entitlement'])
-            && (!('abonament' in request.resource.data)
-                || request.resource.data.abonament == ''));
+            && request.resource.data.keys().hasOnly(
+                 ['email', 'abonament', 'med_time', 'resp_time', 'carduri_alese',
+                  'imgUrl', 'lasts', 'created_at', 'updated_at'])
+            && request.resource.data.get('abonament', '') == '');
 
-      allow update: if isBackend() || (ownsDoc() && !touchesProtected());
-
-      allow delete: if isBackend();
+      // Nicio versiune a aplicatiei nu modifica direct documentul: totul trece
+      // prin server, care valideaza.
+      allow update, delete: if isBackend();
     }
 
     // Continutul aplicatiei: livrat exclusiv prin backend.

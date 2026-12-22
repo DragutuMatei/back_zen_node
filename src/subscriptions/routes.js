@@ -17,6 +17,12 @@ import {
   linkPurchase,
   resolveUser,
   claimEvent,
+  releaseEvent,
+  userExists,
+  purchaseKey,
+  purchaseTokenFor,
+  manualGrantActive,
+  storeEntitlementActive,
 } from "./entitlement.js";
 import * as apple from "./apple.js";
 import * as googlePlay from "./google.js";
@@ -77,12 +83,8 @@ export async function appleWebhook(req, res) {
       return res.status(200).json({ ok: true, unlinked: true });
     }
 
-    // Cine e utilizatorul: intai legatura inregistrata de aplicatie, apoi
-    // identificatorul de cont trimis la cumparare, daca exista.
+    // Cine e utilizatorul: legatura inregistrata de aplicatie la cumparare.
     let userDocId = await resolveUser("ios", info.originalTransactionId);
-    if (!userDocId && info.appAccountToken) {
-      userDocId = await resolveUser("ios", info.appAccountToken);
-    }
 
     if (!userDocId) {
       // Cumparare care nu e (inca) legata de un cont. O pastram: cand
@@ -105,7 +107,7 @@ export async function appleWebhook(req, res) {
       autoRenewing: info.autoRenewing,
       environment,
       source: "apple_webhook",
-      originalKey: info.originalTransactionId,
+      originalKey: purchaseKey("ios", info.originalTransactionId),
       reason: info.reason,
       eventTimeMs: info.eventTimeMs,
     });
@@ -114,6 +116,7 @@ export async function appleWebhook(req, res) {
   } catch (err) {
     // Eroare la noi: raspundem 500, Apple va reincerca.
     console.error("[apple] procesare esuata:", err?.message || err);
+    await releaseEvent(notification.notificationUUID).catch(() => {});
     return res.status(500).json({ ok: false });
   }
 }
@@ -154,17 +157,32 @@ export async function googleWebhook(req, res) {
     const state = await googlePlay.fetchSubscriptionState(sub.purchaseToken);
 
     let userDocId = await resolveUser("android", sub.purchaseToken);
-    if (!userDocId && state.obfuscatedAccountId) {
-      userDocId = await resolveUser("android", state.obfuscatedAccountId);
+    if (!userDocId && state.linkedPurchaseToken) {
+      userDocId = await resolveUser("android", state.linkedPurchaseToken);
+    }
+    if (!userDocId && (await userExists(state.obfuscatedAccountId))) {
+      // Aplicatia nu a mai apucat sa raporteze plata, dar Google ne spune contul.
+      userDocId = state.obfuscatedAccountId;
     }
 
     if (!userDocId) {
-      await recordOrphan("android", sub.purchaseToken, {
+      await recordOrphan("android", purchaseKey("android", sub.purchaseToken), {
         productId: state.productId,
         state: state.state,
         active: state.active,
       });
       return res.status(204).end();
+    }
+
+    await linkPurchase({
+      platform: "android",
+      rawId: sub.purchaseToken,
+      userDocId,
+      productId: state.productId,
+    });
+    // Neconfirmata in 3 zile, Google ramburseaza automat plata.
+    if (state.active && state.acknowledged === "ACKNOWLEDGEMENT_STATE_PENDING") {
+      await googlePlay.acknowledge(state.productId, sub.purchaseToken);
     }
 
     await applyEntitlement({
@@ -176,7 +194,7 @@ export async function googleWebhook(req, res) {
       autoRenewing: state.autoRenewing,
       environment: state.environment,
       source: "google_rtdn",
-      originalKey: sub.purchaseToken,
+      originalKey: purchaseKey("android", sub.purchaseToken),
       reason: `notificationType:${sub.notificationType} state:${state.state}`,
       eventTimeMs: envelope.notification?.eventTimeMillis
         ? Number(envelope.notification.eventTimeMillis)
@@ -187,6 +205,7 @@ export async function googleWebhook(req, res) {
   } catch (err) {
     // 500 => Pub/Sub reincearca mai tarziu.
     console.error("[google] procesare esuata:", err?.message || err);
+    await releaseEvent(envelope.messageId).catch(() => {});
     return res.status(500).json({ ok: false });
   }
 }
@@ -232,7 +251,7 @@ export async function linkSubscription(req, res) {
         expiresAtMs: info.expiresAtMs,
         environment: info.environment,
         source: "app_link_ios",
-        originalKey: info.originalTransactionId,
+        originalKey: purchaseKey("ios", info.originalTransactionId),
         reason: "raportat de aplicatie",
       });
 
@@ -270,7 +289,7 @@ export async function linkSubscription(req, res) {
         autoRenewing: state.autoRenewing,
         environment: state.environment,
         source: "app_link_android",
-        originalKey: purchaseToken,
+        originalKey: purchaseKey("android", purchaseToken),
         reason: `state:${state.state}`,
       });
 
@@ -289,22 +308,44 @@ export async function linkSubscription(req, res) {
 /** Starea abonamentului, asa cum o stie serverul. */
 export async function subscriptionStatus(req, res) {
   try {
-    const snap = await adminDb()
-      .collection(USERS)
-      .doc(req.auth.userDocId)
-      .get();
+    const ref = adminDb().collection(USERS).doc(req.auth.userDocId);
+    let data = (await ref.get()).data() || {};
+    let ent = data.entitlement || null;
 
-    if (!snap.exists) {
-      return res.status(404).json({ ok: false, error: "Cont inexistent" });
+    // Perioada platita a trecut, dar nu am primit nicio notificare: s-ar putea
+    // sa se fi reinnoit. Intrebam Google inainte de a trage vreo concluzie.
+    const stale = ent?.active && !storeEntitlementActive(data);
+    if (stale) {
+      const token =
+        ent.platform === "android" ? await purchaseTokenFor(ent.originalKey) : null;
+      if (token) {
+        const state = await googlePlay.fetchSubscriptionState(token);
+        await applyEntitlement({
+          userDocId: req.auth.userDocId,
+          platform: "android",
+          productId: state.productId,
+          active: state.active,
+          expiresAtMs: state.expiresAtMs,
+          autoRenewing: state.autoRenewing,
+          environment: state.environment,
+          source: "status_refresh",
+          originalKey: ent.originalKey,
+          reason: `state:${state.state}`,
+        });
+        data = (await ref.get()).data() || {};
+        ent = data.entitlement || null;
+      } else {
+        // Nu putem confirma nici ca e activ, nici ca a expirat: raspundem ca nu
+        // stim, iar aplicatia verifica bonul de pe telefon.
+        ent = null;
+      }
     }
 
-    const data = snap.data() || {};
-    const ent = data.entitlement || null;
-
+    const manual = manualGrantActive(data);
     return res.status(200).json({
       ok: true,
-      active: data.abonament === "subscribed-old-user",
-      manualGrant: data.manual_grant === true,
+      active: manual || storeEntitlementActive(data),
+      manualGrant: manual,
       entitlement: ent
         ? {
             active: ent.active,
@@ -312,8 +353,6 @@ export async function subscriptionStatus(req, res) {
             productId: ent.productId,
             expiresAtMs: ent.expiresAtMs,
             autoRenewing: ent.autoRenewing,
-            environment: ent.environment,
-            source: ent.source,
           }
         : null,
     });

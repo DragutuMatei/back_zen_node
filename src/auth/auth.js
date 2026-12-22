@@ -317,7 +317,7 @@
 // // const __dirname = path.dirname(__filename);
 
 // // // ⚙️ Config (înlocuiește cu ce ai nevoie)
-// // const APPLE_SHARED_SECRET = "59acf87f515e4b5888714af93584ed07";
+// // const APPLE_SHARED_SECRET = process.env.APPLE_SHARED_SECRET;
 // // const GOOGLE_KEYFILE = path.join(__dirname, "django-2546a-047c18bcd59d.json");
 
 // // const verifyApple = async (receiptData) => {
@@ -710,7 +710,7 @@
 // const __dirname = path.dirname(__filename);
 
 // // ⚙️ Config (înlocuiește cu ce ai nevoie)
-// const APPLE_SHARED_SECRET = "59acf87f515e4b5888714af93584ed07";
+// const APPLE_SHARED_SECRET = process.env.APPLE_SHARED_SECRET;
 // const GOOGLE_KEYFILE = path.join(__dirname, "django-2546a-047c18bcd59d.json");
 
 // const verifyApple = async (receiptData) => {
@@ -786,14 +786,14 @@
 //   checkLogged,
 //   refreshToken,
 // };
-import config from "./config.js";
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
 } from "firebase/auth";
-import { auth, auth_admin, db, storage } from "../../config_fire.js";
+import { auth_admin, db, storage, user_auth } from "../../config_fire.js";
+import { bearerToken } from "./bearer.js";
 import {
   addDoc,
   collection,
@@ -805,10 +805,6 @@ import {
   where,
 } from "firebase/firestore";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
-import axios from "axios";
-import { google } from "googleapis";
-import path from "path";
-import { fileURLToPath } from "url";
 
 const register = async (req, res) => {
   const { email, password, platform } = req.body;
@@ -818,9 +814,9 @@ const register = async (req, res) => {
       password: "Password is required",
     });
   }
-  createUserWithEmailAndPassword(auth, email, password)
+  createUserWithEmailAndPassword(user_auth, email, password)
     .then((userCredential) => {
-      sendEmailVerification(auth.currentUser)
+      sendEmailVerification(userCredential.user)
         .then(async () => {
           await addDoc(collection(db, "users"), {
             email: email,
@@ -859,17 +855,13 @@ const login = async (req, res) => {
       password: "Password is required",
     });
   }
-  signInWithEmailAndPassword(auth, email, password)
+  signInWithEmailAndPassword(user_auth, email, password)
     .then((userCredential) => {
       const idToken = userCredential._tokenResponse.idToken;
 
       if (idToken) {
         res.cookie("accessToken", idToken, {
           httpOnly: true,
-        });
-        console.log("AICIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII", {
-          accessToken: idToken,
-          refreshToken: userCredential._tokenResponse.refreshToken,
         });
         res.status(200).json({
           accessToken: idToken,
@@ -889,18 +881,12 @@ const login = async (req, res) => {
 };
 
 async function check(req) {
-  const authHeader = req.headers.authorization;
-  // console.log(authHeader, req.headers.authorization);
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    // Nu loga, nu trimite răspuns HTTP, doar returnează false pentru user anonim
-    return false;
-  }
+  const token = bearerToken(req);
+  if (!token) return false;
 
   try {
     // Verify the token using Firebase Admin SDK
-    var decodedToken = await auth_admin.verifyIdToken(
-      authHeader.split("Bearer ")[1]
-    );
+    var decodedToken = await auth_admin.verifyIdToken(token);
     var userId = decodedToken.uid; // Get the user ID from the decoded token
     const email = decodedToken["email"];
     const user_ref = collection(db, "users");
@@ -946,7 +932,7 @@ const checkLogged = async (req, res) => {
 };
 
 const logout = async (req, res) => {
-  signOut(auth)
+  signOut(user_auth)
     .then(() => {
       res.clearCookie("accessToken");
       res.status(200).json({ message: "User logged out successfully" });
@@ -995,10 +981,11 @@ function getBase64ImageExtension(base64Image) {
 const inside_user_stats = async (key, value, id) => {
   console.log("inside_user_stats", key, value, id);
   const user_ref = doc(db, "users", id);
-  let user = await getDoc(user_ref);
-  user = user.data();
+  const snapshot = await getDoc(user_ref);
+  if (!snapshot.exists()) return { ok: false, error: "Cont inexistent" };
+  const user = snapshot.data();
   if (key === "med_time" || key === "carduri_alese" || key === "resp_time") {
-    user[key] += Number(value);
+    user[key] = (Number(user[key]) || 0) + Number(value);
     // value reprezinta minutele ascultate / cardurile alese
   } else if (key === "abonament") {
     user[key] = value;
@@ -1024,7 +1011,7 @@ const inside_user_stats = async (key, value, id) => {
       user["imgUrl"] = url;
     } catch (error) {
       console.log(error);
-      return { ok: false, error: "pula mea coaie" };
+      return { ok: false, error: "Imaginea nu a putut fi salvata" };
     }
   } else if (key === "lasts") {
     console.log("📌 Adăugare în 'lasts'");
@@ -1060,23 +1047,12 @@ const inside_user_stats = async (key, value, id) => {
     if (user[key].length > 3) {
       user[key] = user[key].slice(0, 3);
     }
-
-    await updateDoc(user_ref, { lasts: user[key] });
   }
-  await updateDoc(user_ref, user);
+  // Doar campul modificat: rescrierea intregului document putea suprascrie un
+  // abonament venit de la webhook intre citire si scriere.
+  await updateDoc(user_ref, { [key]: user[key] });
   return { ok: true };
 };
-const updateUserStats = async (req, res) => {
-  const { key, value, id } = req.body;
-  try {
-    await inside_user_stats(key, value, id);
-    res.status(200).json({ ok: true });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ ok: false, error: "plm" });
-  }
-};
-
 const refreshToken = async (req, res) => {
   try {
     const response = await fetch(
@@ -1114,103 +1090,4 @@ const refreshToken = async (req, res) => {
   }
 };
 
-const getUserByEmail = async (email) => {
-  // try {
-  //   const userRecord = await auth_admin.getUserByEmail(email);
-  //   console.log(`Înregistrare Auth utilizator găsită: ${userRecord.uid}`);
-  //   return { ...userRecord };
-  // } catch (error) {
-  //   if (error.code === "auth/user-not-found") {
-  //     console.log(`Niciun utilizator Auth găsit cu emailul: ${email}`);
-  //     return null;
-  //   }
-  //   console.error("Eroare la recuperarea înregistrării Auth:", error);
-  //   throw error;
-  // }
-
-  const user_ref = collection(db, "users");
-  const q = query(user_ref, where("email", "==", email));
-  var querySnapshot = await getDocs(q);
-  return { id: querySnapshot.docs[0].id, ...querySnapshot.docs[0].data() };
-};
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// ⚙️ Config (înlocuiește cu ce ai nevoie)
-const APPLE_SHARED_SECRET = "59acf87f515e4b5888714af93584ed07";
-// const GOOGLE_KEYFILE = path.join(__dirname, "django-2546a-047c18bcd59d.json");
-
-const verifyApple = async (receiptData) => {
-  const url = "https://sandbox.itunes.apple.com/verifyReceipt"; // sau sandbox
-  const response = await axios.post(url, {
-    "receipt-data": receiptData,
-    password: "9d602485207548f7b4571bffb28aedea",
-    "exclude-old-transactions": true,
-  });
-
-  const data = response.data;
-
-  if (data.status !== 0) {
-    throw new Error(`Receipt invalid Apple (status ${data.status})`);
-  }
-
-  const latest = data.latest_receipt_info?.sort(
-    (a, b) => Number(b.expires_date_ms) - Number(a.expires_date_ms)
-  )[0];
-
-  const isActive = latest && Number(latest.expires_date_ms) > Date.now();
-
-  return {
-    active: isActive,
-    expiresAt: new Date(Number(latest.expires_date_ms)),
-    transactionId: latest.original_transaction_id,
-  };
-};
-
-async function validateGooglePurchase(productId, purchaseToken) {
-  const auth = new google.auth.JWT({
-    email: config.google.clientEmail,
-    key: config.google.privateKey,
-    scopes: ["https://www.googleapis.com/auth/androidpublisher"],
-  });
-
-  const androidPublisher = google.androidpublisher({
-    version: "v3",
-    auth,
-  });
-
-  try {
-    const res = await androidPublisher.purchases.subscriptions.get({
-      packageName: config.google.packageName,
-      subscriptionId: productId,
-      token: purchaseToken,
-    });
-
-    // ✅ Răspunsul conține statusul abonamentului
-    const { expiryTimeMillis, autoRenewing, paymentState } = res.data;
-
-    return {
-      active: Number(expiryTimeMillis) > Date.now(),
-      expiryDate: new Date(Number(expiryTimeMillis)),
-      autoRenewing,
-      paymentState,
-    };
-  } catch (err) {
-    console.error("Google validation error:", err.message);
-    return { active: false, error: err.message };
-  }
-}
-export {
-  check,
-  getUserByEmail,
-  validateGooglePurchase,
-  verifyApple,
-  login,
-  logout,
-  inside_user_stats,
-  register,
-  updateUserStats,
-  checkLogged,
-  refreshToken,
-};
+export { check, login, logout, inside_user_stats, register, checkLogged, refreshToken };

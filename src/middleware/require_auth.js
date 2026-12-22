@@ -12,6 +12,7 @@
  */
 import admin from "firebase-admin";
 import { adminDb, USERS } from "../subscriptions/admin_db.js";
+import { bearerToken } from "../auth/bearer.js";
 
 function adminAuth() {
   const app = admin.apps.find((a) => a && a.name === "entitlements");
@@ -24,19 +25,11 @@ function adminAuth() {
 }
 
 export async function requireAuth(req, res, next) {
-  const header = req.headers.authorization || "";
-
-  if (!header.startsWith("Bearer ")) {
+  const token = bearerToken(req);
+  if (!token) {
     return res
       .status(401)
       .json({ ok: false, error: "Lipseste tokenul de autentificare" });
-  }
-
-  const token = header.slice("Bearer ".length).trim();
-  if (!token || token === "null" || token === "undefined") {
-    return res
-      .status(401)
-      .json({ ok: false, error: "Token de autentificare gol" });
   }
 
   let decoded;
@@ -81,4 +74,39 @@ export async function requireUserDoc(req, res, next) {
     }
     return next();
   });
+}
+
+const ADMIN_ENFORCED = process.env.ADMIN_AUTH_ENFORCED === "true";
+
+const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || "mateidr7@gmail.com,admin@zenapp.ro")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+);
+
+/**
+ * Rutele panoului de administrare. Pana acum verificarea se facea doar in
+ * browser: oricine putea sterge meditatii sau citi codurile de reducere cu un
+ * simplu POST.
+ */
+export async function requireAdmin(req, res, next) {
+  const token = bearerToken(req);
+  let email = null;
+  if (token) {
+    try {
+      email = (await adminAuth().verifyIdToken(token)).email?.toLowerCase();
+    } catch (err) {
+      console.error("[admin] token respins:", err?.message || err);
+    }
+  }
+  if (email && ADMIN_EMAILS.has(email)) return next();
+
+  // Etapa 1: panoul inca nu trimite tokenul. Se blocheaza dupa ce e publicat.
+  if (!ADMIN_ENFORCED) {
+    console.warn("[admin] cerere fara drepturi, inca permisa:", req.path);
+    return next();
+  }
+  return res
+    .status(email ? 403 : 401)
+    .json({ ok: false, error: "Acces permis doar administratorilor" });
 }

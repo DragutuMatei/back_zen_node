@@ -32,4 +32,7 @@ const db = getFirestore(app);
 const storage = getStorage();
 const auth = getAuth();
 const auth_admin = admin.auth();
-export { db, storage, auth, auth_admin };
+// Sesiune separata pentru /login, /register si /logout. `auth` apartine
+// serverului: daca ar fi comuna, un /logout ar deconecta serverul de Firestore.
+const user_auth = getAuth(initializeApp(firebaseConfig, "user-login"));
+export { db, storage, auth, auth_admin, user_auth };

@@ -180,6 +180,12 @@ const APPLE_VERIFY_PRODUCTION = "https://buy.itunes.apple.com/verifyReceipt";
 const APPLE_VERIFY_SANDBOX = "https://sandbox.itunes.apple.com/verifyReceipt";
 
 export async function verifyReceipt(receiptData) {
+  // StoreKit 2 (implicit in aplicatie) trimite o tranzactie semnata JWS, nu un
+  // bon clasic. Se verifica local, cu certificatele Apple, fara secret.
+  if (typeof receiptData === "string" && receiptData.split(".").length === 3) {
+    return verifyTransactionJws(receiptData);
+  }
+
   const axios = (await import("axios")).default;
   const password = process.env.APPLE_SHARED_SECRET;
 
@@ -226,5 +232,29 @@ export async function verifyReceipt(receiptData) {
     expiresAtMs,
     originalTransactionId: latest.original_transaction_id || null,
     environment: body.environment === "Sandbox" ? "Sandbox" : "Production",
+  };
+}
+
+async function verifyTransactionJws(jws) {
+  let tx;
+  let environment = Environment.PRODUCTION;
+  try {
+    tx = await verifierFor(environment).verifyAndDecodeTransaction(jws);
+  } catch (first) {
+    environment = Environment.SANDBOX; // TestFlight si recenzorii Apple
+    try {
+      tx = await verifierFor(environment).verifyAndDecodeTransaction(jws);
+    } catch {
+      throw first;
+    }
+  }
+
+  const expiresAtMs = tx.expiresDate ? Number(tx.expiresDate) : null;
+  return {
+    active: !tx.revocationDate && Boolean(expiresAtMs) && expiresAtMs > Date.now(),
+    productId: tx.productId || null,
+    expiresAtMs,
+    originalTransactionId: tx.originalTransactionId || null,
+    environment,
   };
 }

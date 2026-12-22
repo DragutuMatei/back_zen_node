@@ -13,7 +13,10 @@
  *  - `abonament` poate fi inchis complet pentru client, cand serverul devine
  *    sursa de adevar (ENTITLEMENTS_SERVER_AUTHORITATIVE=true).
  */
+import admin from "firebase-admin";
 import { inside_user_stats } from "../auth/auth.js";
+import { adminDb, USERS } from "./admin_db.js";
+import { ACTIVE_VALUE, manualGrantActive, storeEntitlementActive } from "./entitlement.js";
 
 const COUNTERS = new Set(["med_time", "carduri_alese", "resp_time"]);
 const ALLOWED = new Set([...COUNTERS, "abonament", "imgUrl", "lasts"]);
@@ -71,6 +74,21 @@ export async function updateUserStatsSecure(req, res) {
       return res
         .status(400)
         .json({ ok: false, error: "Valoare de abonament invalida" });
+    }
+
+    // Versiunile vechi sterg abonamentul cand nu gasesc bonul pe telefon. Daca
+    // serverul stie ca accesul e valabil, nu le lasam. Atingem documentul ca
+    // telefonul sa primeasca imediat inapoi valoarea corecta.
+    if (value === "") {
+      const ref = adminDb().collection(USERS).doc(userDocId);
+      const data = (await ref.get()).data() || {};
+      if (manualGrantActive(data) || storeEntitlementActive(data)) {
+        await ref.update({
+          abonament: ACTIVE_VALUE,
+          access_confirmed_at: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return res.status(200).json({ ok: true });
+      }
     }
   }
 

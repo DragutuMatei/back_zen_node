@@ -76,7 +76,7 @@ export async function requireUserDoc(req, res, next) {
   });
 }
 
-const ADMIN_ENFORCED = process.env.ADMIN_AUTH_ENFORCED === "true";
+const ADMIN_ENFORCED = process.env.ADMIN_AUTH_ENFORCED !== "false";
 
 const ADMIN_EMAILS = new Set(
   (process.env.ADMIN_EMAILS || "mateidr7@gmail.com,admin@zenapp.ro")
@@ -101,7 +101,7 @@ export async function requireAdmin(req, res, next) {
   }
   if (email && ADMIN_EMAILS.has(email)) return next();
 
-  // Etapa 1: panoul inca nu trimite tokenul. Se blocheaza dupa ce e publicat.
+  // Iesire de urgenta: ADMIN_AUTH_ENFORCED=false in DigitalOcean.
   if (!ADMIN_ENFORCED) {
     console.warn("[admin] cerere fara drepturi, inca permisa:", req.path);
     return next();

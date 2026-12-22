@@ -71,6 +71,7 @@ export async function appleWebhook(req, res) {
       type: info.reason,
       environment,
     });
+    console.log("[apple] notificare:", info.reason, environment, "activ:", info.active);
     if (!fresh) {
       return res.status(200).json({ ok: true, duplicate: true });
     }
@@ -143,6 +144,7 @@ export async function googleWebhook(req, res) {
   const sub = envelope.notification?.subscriptionNotification;
   if (!sub) {
     // Notificare de test sau despre alt tip de produs.
+    console.log("[google] notificare fara abonament, primita corect:", Object.keys(envelope.notification || {}).join());
     return res.status(204).end();
   }
 
@@ -157,6 +159,7 @@ export async function googleWebhook(req, res) {
     const state = await googlePlay.fetchSubscriptionState(sub.purchaseToken);
 
     let userDocId = await resolveUser("android", sub.purchaseToken);
+    console.log("[google] notificare:", sub.notificationType, state.state, "activ:", state.active);
     if (!userDocId && state.linkedPurchaseToken) {
       userDocId = await resolveUser("android", state.linkedPurchaseToken);
     }

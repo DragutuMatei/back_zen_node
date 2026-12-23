@@ -979,7 +979,6 @@ function getBase64ImageExtension(base64Image) {
 }
 
 const inside_user_stats = async (key, value, id) => {
-  console.log("inside_user_stats", key, value, id);
   const user_ref = doc(db, "users", id);
   const snapshot = await getDoc(user_ref);
   if (!snapshot.exists()) return { ok: false, error: "Cont inexistent" };

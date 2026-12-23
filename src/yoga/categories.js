@@ -65,7 +65,6 @@ const getAllyogaCats = async (req, res) => {
   ) {
     try {
       const [decodedToken, userId, userObj] = await check(req);
-      console.log("decodedToken:", userId, userObj);
       abonament = userObj.abonament;
       user = userObj;
     } catch (error) {

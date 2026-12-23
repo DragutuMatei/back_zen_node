@@ -31,7 +31,6 @@ const addMedToCat = async (req, res) => {
     tags: JSON.parse(req.body.tags),
   };
 
-  console.log(req.body.tags);
   const uid = req.body.uid;
   //console.log(req.files["background"]);
   try {
@@ -72,7 +71,6 @@ const addMedToCat = async (req, res) => {
 
 const deleteMedFromCat = async (req, res) => {
   try {
-    console.log(req.body);
     const cat_ref = doc(db, "categorie_meditati", req.body.uid);
     const medcat = await getDoc(cat_ref);
     let cat = medcat.data();
